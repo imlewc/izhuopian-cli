@@ -103,8 +103,13 @@ func NewRootCmd(app *App) *cobra.Command {
 	root.AddCommand(
 		newAuthCmd(app),
 		newAnalyzeCmd(app),
+		newSpyCmd(app),
+		newAskCmd(app),
+		newTopicCmd(app),
+		newWechatCmd(app),
 		newTasksCmd(app),
 		newVideoCmd(app),
+		newMCPCmd(app),
 		newSkillCmd(app),
 		newSelfCmd(app),
 	)

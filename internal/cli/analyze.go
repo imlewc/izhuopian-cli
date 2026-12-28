@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -20,28 +22,61 @@ func newAnalyzeCmd(app *App) *cobra.Command {
 	var pollInterval time.Duration
 	var waitTimeout time.Duration
 	var force bool
+	var mode string
 	var includeTranscript bool
 	var savePath string
+	var fromFile string
+	var outDir string
 
 	cmd := &cobra.Command{
-		Use:   "analyze <url_or_share_text>",
-		Short: "Submit a video analysis task (Douyin, Xiaohongshu, Bilibili, X)",
-		Args:  cobra.ExactArgs(1),
+		Use:   "analyze [url_or_share_text...]",
+		Short: "Submit one or more video analysis tasks (Douyin, Xiaohongshu, Bilibili, X)",
+		Args:  cobra.ArbitraryArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			c, ok := app.requireClient()
 			if !ok {
 				return
 			}
-			input := strings.TrimSpace(args[0])
-			if input == "" {
-				app.ExitCode = app.printer.Error(output.ExitUsage, "invalid_argument", "video URL or share text must not be empty", 0)
+			mode = strings.ToLower(strings.TrimSpace(mode))
+			if mode == "" {
+				mode = "full"
+			}
+			if mode != "full" && mode != "transcript_only" {
+				app.ExitCode = app.printer.Error(output.ExitUsage, "invalid_mode", "invalid --mode (expected full or transcript_only)", 0)
 				return
 			}
 			if pollInterval < time.Second {
 				pollInterval = time.Second
 			}
 
-			sub, err := c.SubmitAnalysis(context.Background(), input, force)
+			var inputs []string
+			for _, a := range args {
+				if trimmed := strings.TrimSpace(a); trimmed != "" {
+					inputs = append(inputs, trimmed)
+				}
+			}
+			if strings.TrimSpace(fromFile) != "" {
+				fileInputs, err := readURLsFromFile(fromFile)
+				if err != nil {
+					app.ExitCode = app.printer.Error(output.ExitUsage, "read_file_failed", err.Error(), 0)
+					return
+				}
+				inputs = append(inputs, fileInputs...)
+			}
+			if len(inputs) == 0 {
+				app.ExitCode = app.printer.Error(output.ExitUsage, "invalid_argument", "provide at least one video URL/share text or --from-file", 0)
+				return
+			}
+
+			if len(inputs) > 1 || strings.TrimSpace(fromFile) != "" {
+				runBatchAnalyze(app, c, inputs, mode, force, wait, pollInterval, waitTimeout, includeTranscript, outDir)
+				return
+			}
+
+			sub, err := c.SubmitAnalysisWithOptions(context.Background(), inputs[0], client.SubmitOptions{
+				Mode:           mode,
+				ForceReanalyze: force,
+			})
 			if err != nil {
 				app.failAPI(err)
 				return
@@ -52,11 +87,12 @@ func newAnalyzeCmd(app *App) *cobra.Command {
 					"message":       sub.Message,
 					"reused":        sub.Reused,
 					"extracted_url": sub.ExtractedURL,
+					"mode":          mode,
 					"analysis":      sub.Analysis,
 				}
 				app.ExitCode = app.printer.Success(data, func(w io.Writer) {
-					_, _ = fmt.Fprintf(w, "Task submitted: id=%d task_id=%s status=%s reused=%t\n",
-						sub.Analysis.ID, sub.Analysis.TaskID, sub.Analysis.Status, sub.Reused)
+					_, _ = fmt.Fprintf(w, "Task submitted: id=%d task_id=%s status=%s reused=%t mode=%s\n",
+						sub.Analysis.ID, sub.Analysis.TaskID, sub.Analysis.Status, sub.Reused, mode)
 					if sub.Analysis.TaskID != "" {
 						_, _ = fmt.Fprintf(w, "Check result:   izhuopian tasks get %s\n", sub.Analysis.TaskID)
 					}
@@ -91,7 +127,6 @@ func newAnalyzeCmd(app *App) *cobra.Command {
 							app.failAPI(err)
 							return
 						}
-						// Transient poll error; continue until waitTimeout.
 						continue
 					}
 					detail = polled
@@ -110,8 +145,16 @@ func newAnalyzeCmd(app *App) *cobra.Command {
 				return
 			}
 
-			if strings.TrimSpace(savePath) != "" {
-				if err := writeMarkdownFile(savePath, formatAnalysisMarkdown(detail, includeTranscript)); err != nil {
+			savedTo := strings.TrimSpace(savePath)
+			if savedTo == "" && strings.TrimSpace(outDir) != "" {
+				name := detail.TaskID
+				if name == "" {
+					name = fmt.Sprintf("analysis_%d", detail.ID)
+				}
+				savedTo = filepath.Join(outDir, name+".md")
+			}
+			if savedTo != "" {
+				if err := writeMarkdownFile(savedTo, formatAnalysisMarkdown(detail, includeTranscript)); err != nil {
 					app.ExitCode = app.printer.Error(output.ExitError, "save_failed", err.Error(), 0)
 					return
 				}
@@ -120,15 +163,16 @@ func newAnalyzeCmd(app *App) *cobra.Command {
 			payload := map[string]any{
 				"reused":        sub.Reused,
 				"extracted_url": sub.ExtractedURL,
+				"mode":          mode,
 				"analysis":      detail,
 			}
-			if strings.TrimSpace(savePath) != "" {
-				payload["saved_to"] = savePath
+			if savedTo != "" {
+				payload["saved_to"] = savedTo
 			}
 			app.ExitCode = app.printer.Success(payload, func(w io.Writer) {
 				_, _ = io.WriteString(w, formatAnalysisMarkdown(detail, includeTranscript))
-				if strings.TrimSpace(savePath) != "" {
-					_, _ = fmt.Fprintf(app.Stderr, "\nSaved to %s\n", savePath)
+				if savedTo != "" {
+					_, _ = fmt.Fprintf(app.Stderr, "\nSaved to %s\n", savedTo)
 				}
 			})
 		},
@@ -138,9 +182,198 @@ func newAnalyzeCmd(app *App) *cobra.Command {
 	cmd.Flags().DurationVar(&pollInterval, "poll-interval", 4*time.Second, "Polling interval when --wait is set")
 	cmd.Flags().DurationVar(&waitTimeout, "wait-timeout", 10*time.Minute, "Maximum wait duration when --wait is set")
 	cmd.Flags().BoolVar(&force, "force", false, "Force fresh analysis instead of reusing an existing result")
+	cmd.Flags().StringVar(&mode, "mode", "full", "Analysis mode: full or transcript_only")
 	cmd.Flags().BoolVar(&includeTranscript, "transcript", false, "Include full transcript in text/Markdown output")
-	cmd.Flags().StringVar(&savePath, "save", "", "Save Markdown output to file path")
+	cmd.Flags().StringVar(&savePath, "save", "", "Save Markdown output to file path (single URL)")
+	cmd.Flags().StringVar(&fromFile, "from-file", "", "Read video URLs/share texts from file (one per line)")
+	cmd.Flags().StringVar(&outDir, "out-dir", "", "Save Markdown files and index.json into directory")
 	return cmd
+}
+
+func runBatchAnalyze(app *App, c *client.Client, inputs []string, mode string, force, wait bool, pollInterval, waitTimeout time.Duration, includeTranscript bool, outDir string) {
+	var allItems []client.BatchSubmitItem
+	totalReused := 0
+	totalFailed := 0
+
+	for i := 0; i < len(inputs); i += 20 {
+		end := i + 20
+		if end > len(inputs) {
+			end = len(inputs)
+		}
+		res, err := c.BatchSubmitAnalyses(context.Background(), inputs[i:end], mode, force)
+		if err != nil {
+			app.failAPI(err)
+			return
+		}
+		totalReused += res.Reused
+		totalFailed += res.Failed
+		allItems = append(allItems, res.Items...)
+	}
+
+	var taskIDs []string
+	var analysisIDs []uint64
+	details := make(map[string]*client.AnalysisDetail)
+	for i := range allItems {
+		item := &allItems[i]
+		if item.Error != "" {
+			continue
+		}
+		if item.Analysis.TaskID != "" {
+			tid := item.Analysis.TaskID
+			taskIDs = append(taskIDs, tid)
+			cp := item.Analysis
+			details[tid] = &cp
+		} else if item.Analysis.ID > 0 {
+			analysisIDs = append(analysisIDs, item.Analysis.ID)
+		}
+	}
+
+	if wait && (len(taskIDs) > 0 || len(analysisIDs) > 0) {
+		deadline := time.Now().Add(waitTimeout)
+		for {
+			pending := false
+			for _, tid := range taskIDs {
+				d := details[tid]
+				if d == nil || !isTerminalStatus(d.Status) {
+					pending = true
+					break
+				}
+			}
+			if !pending && len(analysisIDs) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				break
+			}
+			for i := 0; i < len(taskIDs); i += 50 {
+				end := i + 50
+				if end > len(taskIDs) {
+					end = len(taskIDs)
+				}
+				qRes, err := c.BatchQueryAnalyses(context.Background(), nil, taskIDs[i:end])
+				if err != nil {
+					if client.IsAuthError(err) || client.IsInsufficientBalance(err) {
+						app.failAPI(err)
+						return
+					}
+					continue
+				}
+				for j := range qRes.Items {
+					d := qRes.Items[j]
+					if d.TaskID != "" {
+						cp := d
+						details[d.TaskID] = &cp
+					}
+				}
+			}
+			if len(analysisIDs) > 0 {
+				qRes, err := c.BatchQueryAnalyses(context.Background(), analysisIDs, nil)
+				if err == nil {
+					for j := range qRes.Items {
+						d := qRes.Items[j]
+						if d.TaskID != "" {
+							cp := d
+							details[d.TaskID] = &cp
+							taskIDs = append(taskIDs, d.TaskID)
+						}
+					}
+					analysisIDs = nil
+				}
+			}
+			if !app.printer.IsJSON() {
+				done := 0
+				for _, tid := range taskIDs {
+					if d := details[tid]; d != nil && isTerminalStatus(d.Status) {
+						done++
+					}
+				}
+				_, _ = fmt.Fprintf(app.Stderr, "[batch] %d/%d completed\n", done, len(taskIDs))
+			}
+			allDone := true
+			for _, tid := range taskIDs {
+				if d := details[tid]; d == nil || !isTerminalStatus(d.Status) {
+					allDone = false
+					break
+				}
+			}
+			if allDone {
+				break
+			}
+			time.Sleep(pollInterval)
+		}
+	}
+
+	var results []*client.AnalysisDetail
+	for _, tid := range taskIDs {
+		if d := details[tid]; d != nil {
+			results = append(results, d)
+		}
+	}
+
+	if strings.TrimSpace(outDir) != "" {
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			app.ExitCode = app.printer.Error(output.ExitError, "save_failed", err.Error(), 0)
+			return
+		}
+		for i, d := range results {
+			if d.Status != "completed" {
+				continue
+			}
+			fileName := fmt.Sprintf("%02d_%s.md", i+1, d.TaskID)
+			_ = writeMarkdownFile(filepath.Join(outDir, fileName), formatAnalysisMarkdown(d, includeTranscript || mode == "transcript_only"))
+		}
+		idxBytes, _ := json.MarshalIndent(map[string]any{
+			"mode":    mode,
+			"total":   len(inputs),
+			"reused":  totalReused,
+			"failed":  totalFailed,
+			"results": results,
+		}, "", "  ")
+		_ = os.WriteFile(filepath.Join(outDir, "index.json"), idxBytes, 0o644)
+	}
+
+	payload := map[string]any{
+		"mode":    mode,
+		"total":   len(inputs),
+		"reused":  totalReused,
+		"failed":  totalFailed,
+		"items":   allItems,
+		"results": results,
+	}
+	if strings.TrimSpace(outDir) != "" {
+		payload["out_dir"] = outDir
+	}
+	app.ExitCode = app.printer.Success(payload, func(w io.Writer) {
+		_, _ = fmt.Fprintf(w, "Batch processed %d video(s) (reused=%d, submit_failed=%d):\n", len(inputs), totalReused, totalFailed)
+		for i, d := range results {
+			title := strings.TrimSpace(d.Title)
+			if title == "" {
+				title = d.URL
+			}
+			_, _ = fmt.Fprintf(w, "%d. [%s] %s (%s)\n", i+1, d.Status, title, d.TaskID)
+		}
+		if strings.TrimSpace(outDir) != "" {
+			_, _ = fmt.Fprintf(w, "\nSaved corpus to %s\n", outDir)
+		}
+	})
+}
+
+func readURLsFromFile(p string) ([]string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var urls []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		urls = append(urls, line)
+	}
+	return urls, sc.Err()
 }
 
 func isTerminalStatus(status string) bool {
@@ -162,37 +395,28 @@ func formatAnalysisMarkdown(d *client.AnalysisDetail, includeTranscript bool) st
 		b.WriteString("- **Author**: " + d.Author + "\n")
 	}
 	if d.TaskID != "" {
-		b.WriteString("- **Task ID**: `" + d.TaskID + "`\n")
+		b.WriteString("- **Task ID**: " + d.TaskID + "\n")
 	}
-	b.WriteString("- **Status**: " + d.Status + "\n")
-	if len(d.Tags) > 0 {
-		b.WriteString("- **Tags**: " + strings.Join(d.Tags, ", ") + "\n")
+	if d.Status != "" {
+		b.WriteString("- **Status**: " + d.Status + "\n")
 	}
-	if d.ProcessedAt != "" {
-		b.WriteString("- **Processed At**: " + d.ProcessedAt + "\n")
+	if d.Keywords != "" {
+		b.WriteString("- **Keywords**: " + d.Keywords + "\n")
 	}
-	b.WriteString("\n")
-
-	if strings.TrimSpace(d.Summary) != "" {
-		b.WriteString("## Summary\n\n" + strings.TrimSpace(d.Summary) + "\n\n")
-	} else if strings.TrimSpace(d.AIResponse) != "" {
-		b.WriteString("## AI Response\n\n" + strings.TrimSpace(d.AIResponse) + "\n\n")
+	if d.Summary != "" {
+		b.WriteString("\n## Summary\n\n" + strings.TrimSpace(d.Summary) + "\n")
+	} else if d.AIResponse != "" {
+		b.WriteString("\n## AI Response\n\n" + strings.TrimSpace(d.AIResponse) + "\n")
 	}
 	if includeTranscript && strings.TrimSpace(d.TranscriptionText) != "" {
-		b.WriteString("## Transcript\n\n" + strings.TrimSpace(d.TranscriptionText) + "\n\n")
-	} else if strings.TrimSpace(d.Summary) == "" && strings.TrimSpace(d.AIResponse) == "" && strings.TrimSpace(d.TranscriptionText) != "" {
-		b.WriteString("## Transcript\n\n" + strings.TrimSpace(d.TranscriptionText) + "\n\n")
+		b.WriteString("\n## Transcript\n\n" + strings.TrimSpace(d.TranscriptionText) + "\n")
 	}
 	return b.String()
 }
 
 func writeMarkdownFile(targetPath, content string) error {
-	dir := filepath.Dir(targetPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create directory %s: %w", dir, err)
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+		return fmt.Errorf("create parent dir: %w", err)
 	}
-	if err := os.WriteFile(targetPath, []byte(content), 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", targetPath, err)
-	}
-	return nil
+	return os.WriteFile(targetPath, []byte(content), 0o644)
 }

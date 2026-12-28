@@ -89,6 +89,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
 	}
+	req.Header.Set("X-Izhuopian-Client", "cli")
 	if c.APIKey != "" {
 		req.Header.Set("X-API-Key", c.APIKey)
 	}
@@ -187,14 +188,86 @@ func (c *Client) GetMe(ctx context.Context) (*MeInfo, error) {
 	}, nil
 }
 
+// SubmitOptions configures a video analysis request.
+type SubmitOptions struct {
+	Mode           string
+	ForceReanalyze bool
+}
+
 // SubmitAnalysis calls POST /api/v1/analysis.
 func (c *Client) SubmitAnalysis(ctx context.Context, videoURL string, forceReanalyze bool) (*SubmitAnalysisResponse, error) {
+	return c.SubmitAnalysisWithOptions(ctx, videoURL, SubmitOptions{ForceReanalyze: forceReanalyze})
+}
+
+// SubmitAnalysisWithOptions calls POST /api/v1/analysis with optional mode.
+func (c *Client) SubmitAnalysisWithOptions(ctx context.Context, videoURL string, opts SubmitOptions) (*SubmitAnalysisResponse, error) {
 	payload := map[string]any{
 		"url":             videoURL,
-		"force_reanalyze": forceReanalyze,
+		"force_reanalyze": opts.ForceReanalyze,
+	}
+	if strings.TrimSpace(opts.Mode) != "" {
+		payload["mode"] = strings.TrimSpace(opts.Mode)
 	}
 	var res SubmitAnalysisResponse
 	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/analysis", payload, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// BatchSubmitItem represents one item returned from POST /api/v1/analysis/batch.
+type BatchSubmitItem struct {
+	Input        string         `json:"input"`
+	ExtractedURL string         `json:"extracted_url,omitempty"`
+	Reused       bool           `json:"reused,omitempty"`
+	Skipped      bool           `json:"skipped,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	Analysis     AnalysisDetail `json:"analysis,omitempty"`
+}
+
+// BatchSubmitResponse wraps POST /api/v1/analysis/batch.
+type BatchSubmitResponse struct {
+	Total       int               `json:"total"`
+	Submitted   int               `json:"submitted"`
+	Reused      int               `json:"reused"`
+	Failed      int               `json:"failed"`
+	Items       []BatchSubmitItem `json:"items"`
+	Mode        string            `json:"mode,omitempty"`
+	RawMessages json.RawMessage   `json:"-"`
+}
+
+// BatchSubmitAnalyses calls POST /api/v1/analysis/batch (max 20 URLs per call).
+func (c *Client) BatchSubmitAnalyses(ctx context.Context, urls []string, mode string, force bool) (*BatchSubmitResponse, error) {
+	payload := map[string]any{
+		"urls":            urls,
+		"force_reanalyze": force,
+	}
+	if strings.TrimSpace(mode) != "" {
+		payload["mode"] = strings.TrimSpace(mode)
+	}
+	var res BatchSubmitResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/analysis/batch", payload, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// BatchQueryResponse wraps POST /api/v1/analysis/batch/query.
+type BatchQueryResponse struct {
+	Items []AnalysisDetail `json:"items"`
+}
+
+// BatchQueryAnalyses calls POST /api/v1/analysis/batch/query (max 50 items per call).
+func (c *Client) BatchQueryAnalyses(ctx context.Context, analysisIDs []uint64, taskIDs []string) (*BatchQueryResponse, error) {
+	payload := map[string]any{}
+	if len(analysisIDs) > 0 {
+		payload["analysis_ids"] = analysisIDs
+	}
+	if len(taskIDs) > 0 {
+		payload["task_ids"] = taskIDs
+	}
+	var res BatchQueryResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/analysis/batch/query", payload, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
