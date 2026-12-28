@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Build, package, and generate manifest
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          MOD="github.com/imlewc/izhuopian-cli/internal/version"
+          LDFLAGS="-s -w -X ${MOD}.Version=${VERSION} -X ${MOD}.Commit=${SHA} -X ${MOD}.BuildDate=${BUILD_DATE}"
+
+          mkdir -p dist
+          TARGETS=(
+            "darwin/arm64"
+            "darwin/amd64"
+            "linux/amd64"
+            "linux/arm64"
+            "windows/amd64"
+          )
+
+          for t in "${TARGETS[@]}"; do
+            GOOS="${t%/*}"
+            GOARCH="${t#*/}"
+            STAGE="$(mktemp -d)"
+            BIN="izhuopian"
+            [ "${GOOS}" = "windows" ] && BIN="izhuopian.exe"
+
+            echo "Building ${GOOS}/${GOARCH}..."
+            CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" go build -ldflags "${LDFLAGS}" -o "${STAGE}/${BIN}" ./cmd/izhuopian
+            cp LICENSE README.md "${STAGE}/"
+
+            if [ "${GOOS}" = "windows" ]; then
+              ASSET="izhuopian_${VERSION}_${GOOS}_${GOARCH}.zip"
+              (cd "${STAGE}" && zip -q -r "${GITHUB_WORKSPACE}/dist/${ASSET}" .)
+            else
+              ASSET="izhuopian_${VERSION}_${GOOS}_${GOARCH}.tar.gz"
+              tar -C "${STAGE}" -czf "dist/${ASSET}" .
+            fi
+            rm -rf "${STAGE}"
+          done
+
+          (cd dist && sha256sum izhuopian_* > checksums.txt)
+
+          python3 - <<'PY'
+          import json, os
+
+          tag = os.environ["TAG"]
+          version = tag.lstrip("v")
+          repo = os.environ["REPO"]
+          build_date = os.popen("date -u +%Y-%m-%dT%H:%M:%SZ").read().strip()
+
+          checksums = {}
+          with open("dist/checksums.txt") as f:
+              for line in f:
+                  parts = line.strip().split()
+                  if len(parts) >= 2:
+                      checksums[parts[1].lstrip("*")] = parts[0]
+
+          assets = {}
+          for name, digest in sorted(checksums.items()):
+              if name.endswith(".tar.gz"):
+                  fmt = "tar.gz"
+                  stem = name[:-7]
+              elif name.endswith(".zip"):
+                  fmt = "zip"
+                  stem = name[:-4]
+              else:
+                  continue
+              parts = stem.split("_")
+              key = f"{parts[-2]}_{parts[-1]}"
+              assets[key] = {
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
+                  "sha256": digest,
+                  "format": fmt,
+              }
+
+          manifest = {
+              "latest_version": version,
+              "release_url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "published_at": build_date,
+              "assets": assets,
+          }
+          with open("dist/manifest.json", "w") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          PY
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "${TAG}" dist/* --title "${TAG}" --generate-notes
