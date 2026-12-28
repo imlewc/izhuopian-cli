@@ -15,6 +15,8 @@ import (
 const (
 	// DefaultServer is the production i琢片 API base URL.
 	DefaultServer = "https://top9.cc"
+	// DefaultMirrorURL is the domestic release mirror base URL.
+	DefaultMirrorURL = "https://top9.cc/cli"
 	// DefaultGitHubRepo hosts official releases and manifest.json.
 	DefaultGitHubRepo = "imlewc/izhuopian-cli"
 )

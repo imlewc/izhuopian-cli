@@ -1,92 +1,87 @@
-# izhuopian-cli
+# izhuopian CLI (`i琢片`)
 
-Official open-source CLI & AI Agent Skill for **i琢片** ([top9.cc](https://top9.cc)) — analyze Douyin, Xiaohongshu, Bilibili, and X/Twitter videos into transcripts, summaries, and Markdown, download watermark-free videos, and keep your local Agent Skill automatically in sync.
+**i琢片**（[https://top9.cc](https://top9.cc)）官方开源命令行工具与 AI Agent Skill。把抖音 / 小红书 / B 站 / X 视频、对标账号批量拆解、视频追问、抖音选题文章与公众号情报直接接进终端和你的 AI Agent（Claude Code / Codex / Cursor / Gemini CLI）。
 
-## Features
+## 快速安装（15 秒跑通）
 
-- **Blocking `--wait` analysis**: Submit a link or share text and receive the finished summary/transcript in one command instead of polling in a loop.
-- **Watermark-free video downloads**: Pick quality (`best`, `1080p`, `720p`, ...), stream atomically to disk, and isolate `X-API-Key` strictly to the API server origin (never sent to third-party CDNs).
-- **Douyin creator post listing**: Fetch paginated posts from any Douyin user homepage URL or `sec_user_id`.
-- **Embedded AI Agent Skill (`go:embed`)**: Ships `skills/izhuopian/SKILL.md` inside the binary so CLI and Skill versions never drift. Works with `izhuopian skill install` and `npx skills add imlewc/izhuopian-cli`.
-- **Checksum-verified self-update**: `izhuopian self update` verifies SHA256 before replacing itself atomically and automatically refreshes installed local Skills.
-- **Agent-friendly JSON envelope**: Outputs `{ok, data, error, meta}` automatically when piped or with `--json`, with clear exit codes (`0` ok, `1` error, `2` usage, `3` auth, `4` insufficient balance).
-
-## Install
-
-### 1. One-line install (macOS / Linux)
+### 一键安装（国内直连镜像 + 自动回退 GitHub，无需 Python）
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/imlewc/izhuopian-cli/main/scripts/install.sh | sh
+curl -fsSL https://top9.cc/cli/install.sh | sh
 ```
 
-Optional environment variables:
-- `IZHUOPIAN_INSTALL_DIR` — install location (defaults to `~/.local/bin`)
-- `IZHUOPIAN_MIRROR` — custom mirror hosting `manifest.json`
-- `IZHUOPIAN_SKIP_SKILL=1` — skip automatic `izhuopian skill install`
+安装完成后会自动把内嵌的 `izhuopian` Skill 同步到本机 Agent 目录（`~/.agents/skills/izhuopian`、`~/.claude/skills/izhuopian`、`~/.codex/skills/izhuopian`、`~/.gemini/config/skills/izhuopian`）。
 
-### 2. Go install
+### Homebrew（macOS / Linux）
 
 ```bash
-go install github.com/imlewc/izhuopian-cli/cmd/izhuopian@latest
+brew install imlewc/tap/izhuopian
 izhuopian skill install
 ```
 
-### 3. Skill-only install (via `skills` CLI)
+### 仅安装 Skill（`skills` CLI 生态）
 
 ```bash
 npx skills add imlewc/izhuopian-cli
 ```
 
-## Quick Start
-
-1. Get an API Key from [https://top9.cc/api-keys](https://top9.cc/api-keys).
-2. Authenticate:
-   ```bash
-   izhuopian auth login
-   # or non-interactive:
-   echo "$IZHUOPIAN_API_KEY" | izhuopian auth login --api-key-stdin
-   ```
-3. Check status & credits:
-   ```bash
-   izhuopian auth status
-   ```
-4. Analyze a video and wait for the Markdown summary:
-   ```bash
-   izhuopian analyze "https://v.douyin.com/example/" --wait --transcript --save ./summary.md
-   ```
-5. Download a watermark-free video:
-   ```bash
-   izhuopian video download "https://v.douyin.com/example/" -q best -o ./video.mp4
-   ```
-6. List Douyin creator posts:
-   ```bash
-   izhuopian video user-posts "https://www.douyin.com/user/MS4wLjAB..." --count 20
-   ```
-7. Inspect tasks:
-   ```bash
-   izhuopian tasks list --page 1 --page-size 20
-   izhuopian tasks get <task_id_or_id> --transcript
-   ```
-
-## Skill Management & Self-Update
+## 登录认证（终端微信扫码，免抄 API Key）
 
 ```bash
-izhuopian skill status          # check installed Agent directories & versions
-izhuopian skill install         # auto-detect ~/.agents, ~/.claude, ~/.codex, ~/.gemini/config
-izhuopian skill read            # print embedded SKILL.md directly
-izhuopian skill uninstall       # remove managed skill directories
-
-izhuopian self doctor           # version, config paths, auth source, skill status
-izhuopian self update --check   # check for a newer release
-izhuopian self update           # verify SHA256, replace binary, and auto-sync skills
+izhuopian auth login
 ```
 
-## Security Notes
+终端会直接渲染公众号二维码；微信扫码后会自动关注并签发/复用一把 `izhuopian-cli (<hostname>)` 专属 API Key 写入 `~/.config/izhuopian/config.json`（权限 `0600`）。
 
-- Credentials are stored in `~/.config/izhuopian/config.json` with `0600` permissions (override with `IZHUOPIAN_CONFIG_DIR`).
-- Remote `--server` URLs must use `https://` (`http://` is permitted only for `localhost` / `127.0.0.1` / `::1`).
-- `X-API-Key` is never attached when downloading video bytes from external CDN hosts.
+其他登录方式：
 
-## License
+```bash
+izhuopian auth login --wechat-code 123456           # 公众号验证码登录
+printf '%s' "$API_KEY" | izhuopian auth login --stdin
+izhuopian auth status --json                        # 查看账号与可用积分
+```
 
-[MIT](LICENSE)
+## 高频命令
+
+```bash
+# 1. 对标抖音博主一键扒号拆解（拉作品 -> 按点赞排 Top 10 -> 去重 -> 批量分析 -> 导出本地语料库）
+izhuopian spy "https://www.douyin.com/user/..." --scan 40 --top 10 --rank likes --out-dir ./competitor
+
+# 2. 单条或批量视频分析（支持极速纯逐字稿 --mode transcript_only）
+izhuopian analyze "https://v.douyin.com/..." --wait --transcript --save ./video.md
+izhuopian analyze --from-file urls.txt --mode transcript_only --wait --out-dir ./corpus
+
+# 3. 对已分析长视频流式追问
+izhuopian ask <task_id> "总结前 3 秒钩子和核心反转"
+
+# 4. 下载无水印原片
+izhuopian video download "https://v.douyin.com/..." -q best -o ./source.mp4
+
+# 5. 抖音热点选题 -> 公众号 Markdown 文章
+izhuopian topic create "AI 视频制作" --count 5 --wait -o ./article.md
+
+# 6. 公众号文章搜索与分析
+izhuopian wechat search "AI Agent" --sort hot --json
+izhuopian wechat analyze "https://mp.weixin.qq.com/s/..." --wait -o ./report.md
+
+# 7. 一键把远程 MCP Server 配进 Claude Code / Claude Desktop / Cursor
+izhuopian mcp install --target all
+
+# 8. 自检与国内镜像无感升级（自动同步 Skill）
+izhuopian self doctor
+izhuopian self update
+```
+
+## 内置 AI Agent 爆款配方（Playbooks）
+
+Skill 内置了 3 套高频工作流配方，安装后直接在 Agent 中说对应需求即可自动触发：
+1. **对标账号起号与爆款拆解**（`references/playbook-competitor-teardown.md`）
+2. **视频与多源情报转深度公众号文章**（`references/playbook-video-to-article.md`）
+3. **AI 视频拆片与无水印翻拍**（`references/playbook-video-remake.md`）
+
+## 安全与开源说明
+
+- 更新源默认优先走 `https://top9.cc/cli`，失败自动回退 GitHub Releases；所有下载均强制校验 SHA256 哈希。
+- `video download` 仅在同源后端代理路径附加 `X-API-Key`，绝不向第三方 CDN 泄露密钥。
+- API Key 仅存储在本地 `~/.config/izhuopian/config.json`（`0600`），输出与日志默认脱敏。
+- MIT License。

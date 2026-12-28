@@ -2,6 +2,7 @@
 set -eu
 
 REPO="${IZHUOPIAN_REPO:-imlewc/izhuopian-cli}"
+DEFAULT_MIRROR="https://top9.cc/cli"
 MIRROR="${IZHUOPIAN_MIRROR:-}"
 INSTALL_DIR="${IZHUOPIAN_INSTALL_DIR:-}"
 SKIP_SKILL="${IZHUOPIAN_SKIP_SKILL:-0}"
@@ -33,6 +34,29 @@ sha256_file() {
   fi
 }
 
+parse_manifest() {
+  _manifest_file="$1"
+  _platform="$2"
+  _flat="$(tr -d '\r\n' < "$_manifest_file")"
+  _ver="$(printf '%s' "$_flat" | sed -n 's/.*"latest_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  _block="$(printf '%s' "$_flat" | awk -v plat="\"${_platform}\"" '
+    {
+      idx = index($0, plat)
+      if (idx == 0) exit 1
+      rest = substr($0, idx)
+      bstart = index(rest, "{")
+      if (bstart == 0) exit 1
+      rest = substr(rest, bstart)
+      bend = index(rest, "}")
+      if (bend == 0) exit 1
+      print substr(rest, 1, bend)
+    }
+  ')"
+  _url="$(printf '%s' "$_block" | sed -n 's/.*"url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  _sha="$(printf '%s' "$_block" | sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  printf '%s\t%s\t%s\n' "$_ver" "$_url" "$_sha"
+}
+
 OS="$(detect_os)"
 ARCH="$(detect_arch)"
 PLATFORM="${OS}_${ARCH}"
@@ -48,38 +72,44 @@ fi
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+MANIFEST_FILE="${TMP_DIR}/manifest.json"
 if [ -n "$MIRROR" ]; then
   MANIFEST_URL="${MIRROR%/}/manifest.json"
+  echo "Fetching release manifest from ${MANIFEST_URL}..."
+  curl -fsSL "$MANIFEST_URL" -o "$MANIFEST_FILE"
 else
-  MANIFEST_URL="https://github.com/${REPO}/releases/latest/download/manifest.json"
+  PRIMARY_MANIFEST="${DEFAULT_MIRROR}/manifest.json"
+  GITHUB_MANIFEST="https://github.com/${REPO}/releases/latest/download/manifest.json"
+  echo "Fetching release manifest from ${PRIMARY_MANIFEST}..."
+  if ! curl -fsSL --connect-timeout 6 --max-time 15 "$PRIMARY_MANIFEST" -o "$MANIFEST_FILE"; then
+    echo "Mirror unreachable, falling back to GitHub Releases..."
+    curl -fsSL "$GITHUB_MANIFEST" -o "$MANIFEST_FILE"
+  fi
 fi
 
-echo "Fetching release manifest from ${MANIFEST_URL}..."
-curl -fsSL "$MANIFEST_URL" -o "${TMP_DIR}/manifest.json"
-
-PARSED="$(python3 - "${TMP_DIR}/manifest.json" "$PLATFORM" <<'PY'
-import json, sys
-with open(sys.argv[1]) as f:
-    m = json.load(f)
-asset = m.get("assets", {}).get(sys.argv[2])
-if not asset:
-    sys.exit(f"No asset found for {sys.argv[2]}")
-print(f"{m['latest_version']}\t{asset['url']}\t{asset['sha256']}")
-PY
-)"
-
+PARSED="$(parse_manifest "$MANIFEST_FILE" "$PLATFORM")"
 VERSION="$(printf '%s' "$PARSED" | cut -f1)"
 ASSET_URL="$(printf '%s' "$PARSED" | cut -f2)"
 EXPECTED_SHA="$(printf '%s' "$PARSED" | cut -f3)"
 
-if [ -z "$ASSET_URL" ] || [ -z "$EXPECTED_SHA" ]; then
+if [ -z "$VERSION" ] || [ -z "$ASSET_URL" ] || [ -z "$EXPECTED_SHA" ]; then
   echo "Invalid manifest entry for ${PLATFORM}" >&2
   exit 1
 fi
 
 ARCHIVE="${TMP_DIR}/izhuopian.tar.gz"
+ASSET_BASE="$(basename "$ASSET_URL")"
 echo "Downloading izhuopian v${VERSION} (${PLATFORM})..."
-curl -fsSL "$ASSET_URL" -o "$ARCHIVE"
+if ! curl -fsSL "$ASSET_URL" -o "$ARCHIVE"; then
+  if [ -z "$MIRROR" ]; then
+    FALLBACK_URL="https://github.com/${REPO}/releases/download/v${VERSION}/${ASSET_BASE}"
+    echo "Mirror download failed, falling back to ${FALLBACK_URL}..."
+    curl -fsSL "$FALLBACK_URL" -o "$ARCHIVE"
+  else
+    echo "Download failed from ${ASSET_URL}" >&2
+    exit 1
+  fi
+fi
 
 ACTUAL_SHA="$(sha256_file "$ARCHIVE")"
 if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
@@ -99,5 +129,5 @@ fi
 
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;
-  *) echo "Note: add ${INSTALL_DIR} to your PATH to run \`izhuopian\` directly." ;;
+  *) echo "Note: add ${INSTALL_DIR} to your PATH to run izhuopian directly." ;;
 esac

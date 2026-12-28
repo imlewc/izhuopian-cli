@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -99,7 +101,8 @@ func PassiveCheck(ctx context.Context, cfgDir string) string {
 	return ""
 }
 
-// FetchManifest fetches manifest.json from a mirror or GitHub Releases (with GitHub API fallback).
+// FetchManifest fetches manifest.json from an explicit mirror, or tries the domestic mirror
+// first (fast timeout) before falling back to GitHub Releases and the GitHub API.
 func FetchManifest(ctx context.Context, hc *http.Client, mirror string) (*Manifest, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
@@ -107,6 +110,15 @@ func FetchManifest(ctx context.Context, hc *http.Client, mirror string) (*Manife
 	m := strings.TrimRight(strings.TrimSpace(mirror), "/")
 	if m != "" {
 		return getManifestJSON(ctx, hc, m+"/manifest.json")
+	}
+
+	if config.DefaultMirrorURL != "" {
+		mirrorCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		manifest, err := getManifestJSON(mirrorCtx, hc, strings.TrimRight(config.DefaultMirrorURL, "/")+"/manifest.json")
+		cancel()
+		if err == nil {
+			return manifest, nil
+		}
 	}
 
 	primaryURL := fmt.Sprintf("https://github.com/%s/releases/latest/download/manifest.json", config.DefaultGitHubRepo)
@@ -286,6 +298,15 @@ func SelfUpdate(ctx context.Context, opts Options) (*Result, error) {
 	res.AssetURL = asset.URL
 
 	archiveBytes, err := downloadAssetVerified(ctx, hc, asset.URL, expectedHash)
+	if err != nil && mirror == "" {
+		if fallbackURL := githubAssetFallbackURL(manifest.LatestVersion, asset.URL); fallbackURL != "" && fallbackURL != asset.URL {
+			if fbBytes, fbErr := downloadAssetVerified(ctx, hc, fallbackURL, expectedHash); fbErr == nil {
+				archiveBytes = fbBytes
+				res.AssetURL = fallbackURL
+				err = nil
+			}
+		}
+	}
 	if err != nil {
 		return res, err
 	}
@@ -336,6 +357,23 @@ func SelfUpdate(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	return res, nil
+}
+
+func githubAssetFallbackURL(latestVersion, assetURL string) string {
+	ver := version.Normalize(latestVersion)
+	if ver == "" {
+		return ""
+	}
+	base := ""
+	if u, err := url.Parse(strings.TrimSpace(assetURL)); err == nil && u.Path != "" {
+		base = path.Base(u.Path)
+	} else {
+		base = path.Base(strings.TrimSpace(assetURL))
+	}
+	if base == "" || base == "." || base == "/" {
+		return ""
+	}
+	return fmt.Sprintf("https://github.com/%s/releases/download/v%s/%s", config.DefaultGitHubRepo, ver, base)
 }
 
 func downloadAssetVerified(ctx context.Context, hc *http.Client, url, expectedSHA256 string) ([]byte, error) {

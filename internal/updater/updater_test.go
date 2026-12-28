@@ -103,3 +103,11 @@ func TestSelfUpdateVerifyChecksumAndReplace(t *testing.T) {
 		t.Fatalf("binary content mismatch: got %q", string(got))
 	}
 }
+
+func TestGithubAssetFallbackURL(t *testing.T) {
+	got := githubAssetFallbackURL("v0.2.0", "https://top9.cc/cli/izhuopian_0.2.0_darwin_arm64.tar.gz")
+	want := "https://github.com/imlewc/izhuopian-cli/releases/download/v0.2.0/izhuopian_0.2.0_darwin_arm64.tar.gz"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
