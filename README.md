@@ -1,6 +1,6 @@
 # izhuopian CLI (`i琢片`)
 
-**i琢片**（[https://top9.cc](https://top9.cc)）官方开源命令行工具与 AI Agent Skill。把抖音 / 小红书 / B 站 / X 视频、对标账号批量拆解、视频追问、抖音选题文章与公众号情报直接接进终端和你的 AI Agent（Claude Code / Codex / Cursor / Gemini CLI）。
+**i琢片**（[https://top9.cc](https://top9.cc/?utm_source=github&utm_medium=readme&utm_campaign=izhuopian-cli)）官方开源命令行工具、远程 MCP Server 清单与 AI Agent Skill。把抖音 / 小红书 / B 站 / X 视频、对标账号批量拆解、视频追问、抖音选题文章与公众号情报直接接进终端、Coze / Dify / n8n 和你的 AI Agent（Claude Code / Codex / Cursor / Gemini CLI）。
 
 ## 快速安装（15 秒跑通）
 
@@ -71,6 +71,61 @@ izhuopian mcp install --target all
 izhuopian self doctor
 izhuopian self update
 ```
+
+## 远程 MCP Server（v2.1 · 10 大工具）
+
+除本地 CLI 外，i琢片同时提供免本地部署的远程 Streamable HTTP MCP Server（[接入文档](https://top9.cc/developers/mcp?utm_source=github&utm_medium=readme_mcp&utm_campaign=izhuopian-cli) · [标准 `server.json`](./server.json)）：
+
+- **Endpoint**：`https://top9.cc/api/mcp`（支持匿名 `initialize` / `tools/list` 发现；工具调用需 API Key）
+- **鉴权**：`Authorization: Bearer <API_KEY>`（兼容 `X-API-Key`）
+- **获取 Key**：`izhuopian auth status` 或前往 [top9.cc/api-keys](https://top9.cc/api-keys?utm_source=github&utm_medium=readme_mcp&utm_campaign=izhuopian-cli)
+
+```bash
+# 方式 1：CLI 一键注入 Claude Code / Claude Desktop / Cursor
+izhuopian mcp install --target all
+
+# 方式 2：Claude Code 原生命令
+claude mcp add --transport http ai-douyin https://top9.cc/api/mcp \
+  --header "Authorization: Bearer $AI_DOUYIN_API_KEY"
+```
+
+Cursor / Windsurf 手动配置示例（Windsurf 将 `url` 改为 `serverUrl`）：
+
+```json
+{
+  "mcpServers": {
+    "ai-douyin": {
+      "url": "https://top9.cc/api/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_API_KEY>"
+      }
+    }
+  }
+}
+```
+
+| 工具 | 说明 | 计费（1 元 = 100 积分） |
+| --- | --- | --- |
+| `analyze_video` | 提交抖音/小红书/B站/X 视频分析；`mode="transcript_only"` 命中全局缓存单次直出逐字稿 | 10 分/分钟（纯逐字稿 8 分/分钟） |
+| `batch_analyze_videos` | 批量提交最多 20 条视频链接，缓存复用免重复扣费 | 按条计费（命中缓存 0 分） |
+| `get_analysis_result` | 查询任务进度、完整逐字稿 `transcript`、摘要与关键词 | 免费 |
+| `list_my_analyses` | 分页查看当前账号的历史分析任务 | 免费 |
+| `parse_video_info` | 同步返回多画质无水印下载直链与原始元数据 | 10 分/次 |
+| `list_douyin_user_posts` | 游标分页抓取抖音博主主页作品列表 | 5 分/页 |
+| `get_video_comment_insight` | 抖音热门评论痛点、高频问题与舆情洞察 | 10 分/次 |
+| `search_douyin_topic` | 按关键词搜索抖音近期热门视频及互动数据 | 5 分/次 |
+| `manage_author_watchlist` | 管理对标抖音博主自动监控与飞书群提醒 | 建基线 5 分，巡检免费 |
+| `get_account_balance` | 查询可用积分、套餐余额与到期时间 | 免费 |
+
+## Coze（扣子）/ Dify / FastGPT / n8n 零代码导入
+
+直接通过 URL 导入公开 OpenAPI 3.0.3 Schema（免登录、无 `anyOf` 扁平兼容、含完整出参定义）：
+
+```text
+https://top9.cc/openapi-plugin.json
+```
+
+详细配置步骤、Bearer 鉴权填法与「爆款视频一键洗稿」工作流模板见 [docs/coze-dify-n8n-guide.md](./docs/coze-dify-n8n-guide.md)。
 
 ## 内置 AI Agent 爆款配方（Playbooks）
 

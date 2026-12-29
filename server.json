@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.imlewc/izhuopian",
+  "title": "i琢片 (top9.cc) Short-Video Intelligence MCP",
+  "description": "Extract watermark-free video URLs, GPU Whisper transcripts (global cache instant hit), AI summaries, Douyin creator posts, comment pain-point insights, and automated creator watchlists across Douyin, Xiaohongshu, Bilibili, and X/Twitter.",
+  "version": "2.1.0",
+  "websiteUrl": "https://top9.cc/developers/mcp",
+  "repository": {
+    "url": "https://github.com/imlewc/izhuopian-cli",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://top9.cc/api/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer API Key from https://top9.cc/api-keys (format: Bearer sk_...)",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
