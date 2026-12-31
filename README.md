@@ -1,5 +1,7 @@
 # izhuopian CLI (`i琢片`)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-imlewc-izhuopian-cli-eb770ce3/badge.svg)](https://www.tensorblock.co/mcp/servers/github-imlewc-izhuopian-cli-eb770ce3)
+
 **i琢片**（[https://top9.cc](https://top9.cc/?utm_source=github&utm_medium=readme&utm_campaign=izhuopian-cli)）官方开源命令行工具、远程 MCP Server 清单与 AI Agent Skill。把抖音 / 小红书 / B 站 / X 视频、对标账号批量拆解、视频追问、抖音选题文章与公众号情报直接接进终端、Coze / Dify / n8n 和你的 AI Agent（Claude Code / Codex / Cursor / Gemini CLI）。
 
 ## 快速安装（15 秒跑通）
