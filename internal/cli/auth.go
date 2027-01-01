@@ -59,7 +59,7 @@ func newAuthCmd(app *App) *cobra.Command {
 				saveAndFinishAPIKey(app, key, skipVerify, "api_key_flag", nil, false)
 
 			case code != "":
-				c := client.New(app.eff.Server, "", app.Timeout)
+				c := app.newClient("")
 				session, err := c.LoginWechatCode(context.Background(), code)
 				if err != nil {
 					app.failAPI(err)
@@ -68,7 +68,7 @@ func newAuthCmd(app *App) *cobra.Command {
 				finishSessionLogin(app, c, session, newKey, skipVerify, "wechat_code")
 
 			case wechatQR || (isTTY && !app.printer.IsJSON()):
-				c := client.New(app.eff.Server, "", app.Timeout)
+				c := app.newClient("")
 				qrInfo, err := c.CreateWechatQR(context.Background())
 				if err != nil {
 					app.failAPI(err)
@@ -238,7 +238,7 @@ func finishSessionLogin(app *App, c *client.Client, session *client.AuthSessionR
 func saveAndFinishAPIKey(app *App, key string, skipVerify bool, method string, fallbackMe *client.MeInfo, reusedKey bool) {
 	me := fallbackMe
 	if !skipVerify {
-		c := client.New(app.eff.Server, key, app.Timeout)
+		c := app.newClient(key)
 		verified, err := c.GetMe(context.Background())
 		if err != nil {
 			app.failAPI(err)

@@ -81,7 +81,21 @@ func (c *Client) DownloadVideo(ctx context.Context, videoURL, qualityPref, outpu
 	}
 
 	var lastErr error
-	dlClient := &http.Client{}
+	dlClient := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			if !sameOrigin(baseParsed, req.URL) {
+				// Never forward API keys or CLI metadata across origin redirects.
+				req.Header.Del("X-API-Key")
+				req.Header.Del("X-Izhuopian-Client")
+				req.Header.Del("X-Izhuopian-Command")
+				req.Header.Set("User-Agent", browserUserAgent)
+			}
+			return nil
+		},
+	}
 	if c.HTTPClient != nil && c.HTTPClient.Timeout > 0 {
 		dlClient.Timeout = c.HTTPClient.Timeout
 	}
@@ -100,14 +114,9 @@ func (c *Client) DownloadVideo(ctx context.Context, videoURL, qualityPref, outpu
 		}
 
 		if sameOrigin(baseParsed, resolved) {
-			if c.APIKey != "" {
-				req.Header.Set("X-API-Key", c.APIKey)
-			}
-			if c.UserAgent != "" {
-				req.Header.Set("User-Agent", c.UserAgent)
-			}
+			c.applyClientHeaders(req, true)
 		} else {
-			// Never leak API keys to third-party CDN hosts.
+			// Never leak API keys or CLI command metadata to third-party CDN hosts.
 			req.Header.Set("User-Agent", browserUserAgent)
 		}
 

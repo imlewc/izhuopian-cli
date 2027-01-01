@@ -142,10 +142,7 @@ func (c *Client) doBearerJSON(ctx context.Context, jwtToken, method, reqPath str
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(jwtToken))
-	if c.UserAgent != "" {
-		req.Header.Set("User-Agent", c.UserAgent)
-	}
-	req.Header.Set("X-Izhuopian-Client", "cli")
+	c.applyClientHeaders(req, false)
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,7 @@ func IsInsufficientBalance(err error) bool {
 type Client struct {
 	BaseURL    string
 	APIKey     string
+	Command    string
 	HTTPClient *http.Client
 	UserAgent  string
 }
@@ -65,7 +67,20 @@ func New(baseURL, apiKey string, timeout time.Duration) *Client {
 		BaseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		APIKey:     strings.TrimSpace(apiKey),
 		HTTPClient: &http.Client{Timeout: timeout},
-		UserAgent:  "izhuopian-cli/" + version.Version,
+		UserAgent:  fmt.Sprintf("izhuopian-cli/%s (%s/%s)", version.Version, runtime.GOOS, runtime.GOARCH),
+	}
+}
+
+func (c *Client) applyClientHeaders(req *http.Request, withAPIKey bool) {
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
+	}
+	req.Header.Set("X-Izhuopian-Client", "cli")
+	if cmd := strings.TrimSpace(c.Command); cmd != "" {
+		req.Header.Set("X-Izhuopian-Command", cmd)
+	}
+	if withAPIKey && c.APIKey != "" {
+		req.Header.Set("X-API-Key", c.APIKey)
 	}
 }
 
@@ -86,13 +101,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
-	if c.UserAgent != "" {
-		req.Header.Set("User-Agent", c.UserAgent)
-	}
-	req.Header.Set("X-Izhuopian-Client", "cli")
-	if c.APIKey != "" {
-		req.Header.Set("X-API-Key", c.APIKey)
-	}
+	c.applyClientHeaders(req, true)
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
