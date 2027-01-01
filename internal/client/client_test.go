@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -187,5 +189,44 @@ func TestDownloadVideoHeaderIsolation(t *testing.T) {
 	}
 	if filepath.Base(res2.OutputPath) != "bili_demo.mp4" {
 		t.Fatalf("output path = %q, want bili_demo.mp4", res2.OutputPath)
+	}
+}
+
+func TestClientTelemetryHeaders(t *testing.T) {
+	var (
+		gotUA      string
+		gotClient  string
+		gotCommand string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("User-Agent")
+		gotClient = r.Header.Get("X-Izhuopian-Client")
+		gotCommand = r.Header.Get("X-Izhuopian-Command")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "username": "u"})
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "sk-test", 5*time.Second)
+	c.Command = "spy"
+	if _, err := c.GetMe(context.Background()); err != nil {
+		t.Fatalf("GetMe failed: %v", err)
+	}
+	wantOSArch := "(" + runtime.GOOS + "/" + runtime.GOARCH + ")"
+	if !strings.Contains(gotUA, "izhuopian-cli/") || !strings.Contains(gotUA, wantOSArch) {
+		t.Fatalf("unexpected User-Agent: %q (want substring %q)", gotUA, wantOSArch)
+	}
+	if gotClient != "cli" {
+		t.Fatalf("X-Izhuopian-Client = %q, want cli", gotClient)
+	}
+	if gotCommand != "spy" {
+		t.Fatalf("X-Izhuopian-Command = %q, want spy", gotCommand)
+	}
+
+	c2 := New(srv.URL, "sk-test", 5*time.Second)
+	if _, err := c2.GetMe(context.Background()); err != nil {
+		t.Fatalf("GetMe without command failed: %v", err)
+	}
+	if gotCommand != "" {
+		t.Fatalf("expected empty X-Izhuopian-Command when unset, got %q", gotCommand)
 	}
 }

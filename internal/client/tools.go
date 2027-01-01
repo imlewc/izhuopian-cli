@@ -202,13 +202,7 @@ func (c *Client) postSSEChat(ctx context.Context, reqPath string, payload map[st
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
-	if c.UserAgent != "" {
-		req.Header.Set("User-Agent", c.UserAgent)
-	}
-	req.Header.Set("X-Izhuopian-Client", "cli")
-	if c.APIKey != "" {
-		req.Header.Set("X-API-Key", c.APIKey)
-	}
+	c.applyClientHeaders(req, true)
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {

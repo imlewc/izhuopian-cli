@@ -28,8 +28,9 @@ type App struct {
 	Stderr     io.Writer
 	ExitCode   int
 
-	printer *output.Printer
-	eff     config.Effective
+	printer     *output.Printer
+	eff         config.Effective
+	commandName string
 }
 
 // Execute runs the root izhuopian command and returns a process exit code.
@@ -71,6 +72,7 @@ func NewRootCmd(app *App) *cobra.Command {
 				return err
 			}
 			app.printer = p
+			app.commandName = normalizeCommandName(cmd.CommandPath())
 
 			if cmd.Name() == "help" || cmd.Name() == "__complete" {
 				return nil
@@ -127,6 +129,23 @@ func shouldPassiveCheck(cmd *cobra.Command) bool {
 	return true
 }
 
+func normalizeCommandName(commandPath string) string {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(commandPath)))
+	if len(fields) == 0 {
+		return ""
+	}
+	if fields[0] == "izhuopian" {
+		fields = fields[1:]
+	}
+	return strings.Join(fields, ".")
+}
+
+func (a *App) newClient(apiKey string) *client.Client {
+	c := client.New(a.eff.Server, apiKey, a.Timeout)
+	c.Command = a.commandName
+	return c
+}
+
 func (a *App) requireClient() (*client.Client, bool) {
 	if strings.TrimSpace(a.eff.APIKey) == "" {
 		a.ExitCode = a.printer.Error(
@@ -137,7 +156,7 @@ func (a *App) requireClient() (*client.Client, bool) {
 		)
 		return nil, false
 	}
-	return client.New(a.eff.Server, a.eff.APIKey, a.Timeout), true
+	return a.newClient(a.eff.APIKey), true
 }
 
 func (a *App) failAPI(err error) {
